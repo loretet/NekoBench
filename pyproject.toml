@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nekobench"
+version = "0.1.0"
+description = "Time and memory benchmarks of Neko runs on any cluster"
+readme = "README.md"
+requires-python = ">=3.8"
+license = {text = "MIT"}
+dependencies = []
+
+[project.scripts]
+nekobench = "nekobench.cli:main"
+
+[tool.setuptools]
+packages = ["nekobench"]
