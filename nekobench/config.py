@@ -110,7 +110,44 @@ def expand_sizes(cfg, base_dir):
     "size_series" may also be a list of such series, each with a "label"; the
     size names are then <label>_n<nodes>, e.g. p3_n8.
     """
-    raise NotImplementedError
+    sizes = []
+    for s in cfg.get("sizes", []):
+        if all(k.startswith("_") for k in s):        # a comment entry
+            continue
+        s = dict(s)
+        if "file" in s.get("mesh", {}):
+            s["mesh"] = dict(s["mesh"], file=_abs(base_dir, s["mesh"]["file"]))
+        sizes.append(s)
+    series_list = cfg.get("size_series") or []
+    if isinstance(series_list, dict):
+        series_list = [series_list]
+    labels = [sr.get("label", "") for sr in series_list]
+    if len(series_list) > 1 and (len(set(labels)) != len(labels) or "" in labels):
+        raise ValueError("size_series: with more than one series, give each a different 'label'")
+    for series in series_list:
+        prefix = f"{series['label']}_" if series.get("label") else ""
+        nel = list(series["elements"])
+        dom = list(series["domain"])
+        periodic = series.get("periodic", [True, True, False])
+        origin = series.get("origin", [0.0, 0.0, 0.0])
+        axes = [0 if a == "x" else 1 if a == "y" else 2 for a in series.get("grow", "xy")]
+        n0 = series["nodes"][0]
+        for nodes in series["nodes"]:
+            factor = nodes / n0
+            if factor < 1 or abs(factor - round(factor)) > 1e-9 or (int(factor) & (int(factor) - 1)):
+                raise ValueError("size_series: node counts must be the first one times a power of two")
+            e, d = list(nel), list(dom)
+            k = 0
+            while factor > 1:
+                ax = axes[k % len(axes)]
+                e[ax] *= 2
+                d[ax] *= 2
+                factor /= 2
+                k += 1
+            sizes.append({"name": f"{prefix}n{nodes}", "nodes": nodes, "series": series.get("label", ""),
+                          "mesh": {"genmeshbox": {"origin": origin, "domain": d, "elements": e,
+                                                  "periodic": periodic}}})
+    return sizes
 
 
 def check(cfg):
