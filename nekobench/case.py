@@ -1,0 +1,63 @@
+"""
+Turn the base Neko case into the short test case of one variant.
+
+A variant is a dict with any of these keys (see docs/CONFIG.md):
+  scalars       "all" (default) or a list of scalar names to keep
+  simcomps      "all" (default), "none", {"keep": [types]} or {"drop": [types]}
+  drop_fields   extra field names to remove from simulation components
+  probes        false (remove probe components), or a dict
+                {"points_per_side": 256, "heights": [300.0]} (planes, generated)
+                or {"file": "points.csv"} (your own points)
+  restart_from  name of another variant: this one restarts from its checkpoint
+  set           {"path.to.key": value}: any other change (see set_path)
+  sizes         list of size names to run this variant on (default: all)
+  steps         number of time steps (default: the global "steps")
+  field_output_every   write a fluid field file every this many steps
+  checkpoint_every     write a checkpoint every this many steps
+  env, repeat   used by the job script and the configuration, not here
+
+All variants are short runs: a fixed time step, no field output (unless
+field_output_every is set), simulation components computed every few steps from
+t = 0 so that their cost is measured. The changes in "set" are applied last, so
+they override everything else.
+"""
+import copy
+import json
+
+SCALAR_FIELD_KEYS = ("field", "scalar", "field_name")
+
+
+def _removed(name, gone):
+    """True if a field name belongs to a removed scalar (s, s_*, *_s)."""
+    return any(name == s or name.startswith(s + "_") or name.endswith("_" + s) for s in gone)
+
+
+def keep_scalars(case, keep, drop_fields=()):
+    """Remove scalars not in `keep` and every simulation component field that uses them.
+
+    case : dict, the content of case["case"] (changed in place)
+    keep : "all" or list of scalar names
+    Returns the list of removed scalar names.
+    """
+    scalars = case.get("scalars", [])
+    if keep == "all" or keep is None:
+        gone = []
+    else:
+        names = [s.get("name", s.get("field_name")) for s in scalars]
+        missing = set(keep) - set(names)
+        if missing:
+            raise ValueError(f"scalars {sorted(missing)} are not in the base case (it has {names})")
+        gone = [n for n in names if n not in keep]
+        case["scalars"] = [s for s in scalars if s.get("name", s.get("field_name")) in keep]
+    extra = set(drop_fields)
+    kept = []
+    for sc in case.get("simulation_components", []):
+        if any(sc.get(k) in gone for k in SCALAR_FIELD_KEYS if isinstance(sc.get(k), str)):
+            continue
+        if isinstance(sc.get("fields"), list):
+            sc["fields"] = [f for f in sc["fields"] if not _removed(f, gone) and f not in extra]
+            if not sc["fields"]:
+                continue
+        kept.append(sc)
+    case["simulation_components"] = kept
+    return gone
