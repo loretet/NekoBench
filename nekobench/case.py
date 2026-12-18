@@ -113,3 +113,74 @@ def _split(path):
         if p:
             parts.append(p)
     return parts
+
+
+def set_path(case, path, value):
+    """Set case[...] = value along a path, e.g.
+
+    "time.timestep"                                       -> case["time"]["timestep"]
+    "fluid.boundary_conditions[type=wall_model].sampling" -> every boundary condition with
+                                                             type wall_model gets "sampling"
+    "scalars[0].cp"                                       -> list index
+    Selectors [key=value] match every dict in the list whose key equals value (as text).
+    """
+    parts = _split(path)
+    targets = [case]
+    for i, p in enumerate(parts):
+        last = i == len(parts) - 1
+        nxt = []
+        for t in targets:
+            if isinstance(p, tuple):
+                k, v = p
+                nxt += [d for d in t if isinstance(d, dict) and str(d.get(k)) == v]
+            elif isinstance(p, int):
+                nxt.append(t[p])
+            elif last:
+                t[p] = copy.deepcopy(value)
+            else:
+                nxt.append(t.setdefault(p, {}))
+        if not last:
+            if not nxt:
+                raise ValueError(f"set: nothing matches '{path}' (stopped at {p})")
+            targets = nxt
+        elif isinstance(p, (tuple, int)):
+            raise ValueError(f"set: path must end with a key, not a selector: '{path}'")
+
+
+def short_run(case, name, dt_s, steps, every_steps, time_limit_s, writes_checkpoint, restart_file=None,
+              start_time=0.0, field_every=None, checkpoint_every=None):
+    """Make the case a short run of `steps` steps of `dt_s`, writing into folder `name`.
+
+    field_every, checkpoint_every: write a field file / checkpoint every this many
+    steps (None: no field files; a checkpoint only at the end if writes_checkpoint)."""
+    t = case.setdefault("time", {})
+    t["variable_timestep"] = False
+    t["timestep"] = dt_s
+    t["end_time"] = start_time + steps * dt_s
+    case["output_directory"] = name
+    case["output_at_start"] = False
+    case["output_at_end"] = writes_checkpoint
+    case["output_checkpoints"] = writes_checkpoint or bool(checkpoint_every)
+    if checkpoint_every:
+        case["checkpoint_control"] = "tsteps"
+        case["checkpoint_value"] = int(checkpoint_every)
+    elif writes_checkpoint:
+        case["checkpoint_control"] = "never"          # one checkpoint, at the end
+    h, rest = divmod(int(time_limit_s), 3600)
+    case["job_timelimit"] = f"{h:02d}:{rest // 60:02d}:{rest % 60:02d}"
+    if "fluid" in case:
+        if field_every:
+            case["fluid"]["output_control"] = "tsteps"
+            case["fluid"]["output_value"] = int(field_every)
+        else:
+            case["fluid"]["output_control"] = "never"
+    for sc in case.get("simulation_components", []):
+        if "start_time" in sc:
+            sc["start_time"] = 0.0
+        for ctl, val in (("compute_control", "compute_value"), ("output_control", "output_value")):
+            if sc.get(ctl) == "simulationtime":
+                sc[val] = every_steps * dt_s
+            elif sc.get(ctl) == "tsteps":
+                sc[val] = every_steps
+    if restart_file:
+        case["restart_file"] = restart_file
