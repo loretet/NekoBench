@@ -61,3 +61,55 @@ def keep_scalars(case, keep, drop_fields=()):
         kept.append(sc)
     case["simulation_components"] = kept
     return gone
+
+
+def select_simcomps(case, rule):
+    """Keep or drop simulation components by type. rule: "all", "none", {"keep": [...]}, {"drop": [...]}."""
+    comps = case.get("simulation_components", [])
+    if rule in (None, "all"):
+        return
+    if rule == "none":
+        case["simulation_components"] = []
+    elif isinstance(rule, dict) and "keep" in rule:
+        case["simulation_components"] = [c for c in comps if c["type"] in rule["keep"]]
+    elif isinstance(rule, dict) and "drop" in rule:
+        case["simulation_components"] = [c for c in comps if c["type"] not in rule["drop"]]
+    else:
+        raise ValueError(f"simcomps must be 'all', 'none', {{'keep': [...]}} or {{'drop': [...]}}, got {rule}")
+
+
+def set_probes(case, probes, points_file):
+    """Remove probe components (probes false), or point them to `points_file`.
+
+    The base case must contain a "probes" component to take its settings from.
+    """
+    comps = case.get("simulation_components", [])
+    if probes is False:
+        case["simulation_components"] = [c for c in comps if c["type"] != "probes"]
+        return
+    if probes in (None, True):
+        return
+    found = [c for c in comps if c["type"] == "probes"]
+    if not found:
+        raise ValueError("probes requested, but the base case has no 'probes' simulation component to copy")
+    for c in found:
+        c["points"] = [{"type": "file", "file_name": points_file}]
+
+
+def _split(path):
+    """'fluid.boundary_conditions[type=wall_model].sampling' -> ['fluid', 'boundary_conditions', ('type', 'wall_model'), 'sampling']"""
+    parts = []
+    for p in path.split("."):
+        while "[" in p:
+            head, rest = p.split("[", 1)
+            if head:
+                parts.append(head)
+            sel, p = rest.split("]", 1)
+            if "=" in sel:
+                k, v = sel.split("=", 1)
+                parts.append((k, v))
+            else:
+                parts.append(int(sel))
+        if p:
+            parts.append(p)
+    return parts
