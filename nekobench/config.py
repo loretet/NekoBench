@@ -111,3 +111,51 @@ def expand_sizes(cfg, base_dir):
     size names are then <label>_n<nodes>, e.g. p3_n8.
     """
     raise NotImplementedError
+
+
+def check(cfg):
+    """Raise ValueError on missing or inconsistent settings."""
+    errors = []
+    if not cfg.get("base_case") or not os.path.exists(cfg["base_case"]):
+        errors.append(f"base_case not found: {cfg.get('base_case')}")
+    if not cfg["user_file"] and not cfg["neko_executable"] and not cfg["build_command"]:
+        errors.append("give user_file (built with makeneko), build_command or neko_executable")
+    if cfg["user_file"] and not os.path.exists(cfg["user_file"]):
+        errors.append(f"user_file not found: {cfg['user_file']}")
+    if not cfg["job"]["template"] or not os.path.exists(cfg["job"]["template"]):
+        errors.append(f"job template not found: {cfg['job']['template']}")
+    if not cfg["sizes"]:
+        errors.append("no sizes: give 'sizes' or 'size_series'")
+    names = [s.get("name") for s in cfg["sizes"]]
+    if len(set(names)) != len(names) or None in names:
+        errors.append(f"sizes need unique names: {names}")
+    for s in cfg["sizes"]:
+        m = s.get("mesh", {})
+        if "genmeshbox" not in m and "file" not in m:
+            errors.append(f"size {s.get('name')}: mesh needs 'genmeshbox' or 'file'")
+        if not isinstance(s.get("nodes"), int) or s["nodes"] < 1:
+            errors.append(f"size {s.get('name')}: nodes must be a positive integer")
+    for name, v in cfg["variants"].items():
+        unknown = set(k for k in v if not k.startswith("_")) - KNOWN_VARIANT_KEYS
+        if unknown:
+            errors.append(f"variant {name}: unknown keys {sorted(unknown)}")
+        src = v.get("restart_from")
+        if src and src not in cfg["variants"]:
+            errors.append(f"variant {name}: restart_from '{src}' is not a variant")
+        if src and cfg["variants"][src].get("restart_from"):
+            errors.append(f"variant {name}: chained restarts are not supported")
+        if v.get("checkpoint_every") and any(w.get("restart_from") == name for w in cfg["variants"].values()):
+            errors.append(f"variant {name}: a restart source cannot use checkpoint_every "
+                          "(the restart reads its checkpoint written at the end)")
+        for key in ("field_output_every", "checkpoint_every"):
+            if key in v and (not isinstance(v[key], int) or v[key] < 1):
+                errors.append(f"variant {name}: {key} must be a positive number of steps")
+        if not isinstance(v.get("env", {}), dict):
+            errors.append(f"variant {name}: env must be a dict of environment variables")
+        unknown_sizes = set(v.get("sizes", [])) - set(names)
+        if unknown_sizes:
+            errors.append(f"variant {name}: unknown sizes {sorted(unknown_sizes)}")
+    if cfg["baseline"] and cfg["baseline"] not in cfg["variants"]:
+        errors.append(f"baseline '{cfg['baseline']}' is not a variant")
+    if errors:
+        raise ValueError("bad configuration:\n  " + "\n  ".join(errors))
