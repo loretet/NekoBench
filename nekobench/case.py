@@ -184,3 +184,32 @@ def short_run(case, name, dt_s, steps, every_steps, time_limit_s, writes_checkpo
                 sc[val] = every_steps
     if restart_file:
         case["restart_file"] = restart_file
+
+
+def make_variant(base, name, variant, dt_s, steps, every_steps, time_limit_s, writes_checkpoint,
+                 checkpoint_file, mesh_file, points_file=None, restart_steps=None):
+    """Full case dict (with the top-level "case" key) of one variant."""
+    v = copy.deepcopy(base)
+    case = v["case"]
+    case["mesh_file"] = mesh_file
+    keep_scalars(case, variant.get("scalars", "all"), variant.get("drop_fields", ()))
+    select_simcomps(case, variant.get("simcomps", "all"))
+    set_probes(case, variant.get("probes"), points_file)
+    src = variant.get("restart_from")
+    restart_file = f"{src}/{checkpoint_file}" if src else None
+    start = (restart_steps or 0) * dt_s if src else 0.0
+    short_run(case, name, dt_s, steps, every_steps, time_limit_s, writes_checkpoint, restart_file, start,
+              variant.get("field_output_every"), variant.get("checkpoint_every"))
+    for path, value in variant.get("set", {}).items():          # last: overrides everything
+        set_path(case, path, value)
+    return v
+
+
+def base_timestep(base):
+    """Time step of the base case [s]."""
+    return float(base["case"]["time"]["timestep"])
+
+
+def load_case(path):
+    with open(path) as f:
+        return json.load(f)
