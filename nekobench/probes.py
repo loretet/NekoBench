@@ -11,7 +11,15 @@ def plane_points(origin, domain, n_per_side, heights_m):
 
     origin, domain : (x0, y0, z0), (lx, ly, lz) [m]
     """
-    raise NotImplementedError
+    x0, y0 = origin[0], origin[1]
+    lx, ly = domain[0], domain[1]
+    dx, dy = lx / n_per_side, ly / n_per_side
+    pts = []
+    for z in heights_m:
+        for j in range(n_per_side):
+            for i in range(n_per_side):
+                pts.append((x0 + (i + 0.5) * dx, y0 + (j + 0.5) * dy, float(z)))
+    return pts
 
 
 def write_points(path, points):
