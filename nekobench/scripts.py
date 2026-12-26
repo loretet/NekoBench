@@ -139,3 +139,13 @@ def body(run_dir, variants_in_order, job, nranks, log_filters, variant_env=None)
     if job.get("accounting_cmd"):
         out += ["sleep 5", f"{job['accounting_cmd']} > accounting_${{JOB_ID}}.txt 2>&1 || true"]
     return "\n".join(out) + "\n"
+
+
+def genmeshbox_args(g):
+    """Arguments of genmeshbox from {"origin", "domain", "elements", "periodic"}."""
+    o, d, e, p = g.get("origin", [0, 0, 0]), g["domain"], g["elements"], g.get("periodic", [True, True, False])
+    lo_hi = []
+    for i in range(3):
+        lo_hi += [f"{o[i]:g}", f"{o[i] + d[i]:g}"]
+    per = [".true." if x else ".false." for x in p]
+    return " ".join(lo_hi + [str(n) for n in e] + per)
