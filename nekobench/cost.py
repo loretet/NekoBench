@@ -66,3 +66,67 @@ def host_memory(p_mpt, n_s, stats, c=COEF):
     """Host memory per rank [GiB]."""
     return c["H0"] + p_mpt * (c["H_F"] + c["H_S"] * n_s + (c["H_STATS_PER_MPT"] if stats else 0.0)) \
         + c["H_FEATURES"]
+
+
+def node_penalty(nodes, n_s, c=COEF, p_mpt=None):
+    """Factor on the step time for `nodes` nodes, n_s scalars and p_mpt million points per GPU.
+
+    Linear in log(nodes) between the tabulated node counts and linear in n_s
+    between 2 and 9 scalars; beyond the last node count the last slope is
+    continued (a guess). With NODE_PENALTY_BY_LOAD the factor is interpolated
+    linearly in log(load) between the tabulated loads and taken from the
+    nearest one outside them. Returns (factor, inside_table: bool)."""
+    by_load = c.get("NODE_PENALTY_BY_LOAD")
+    if by_load and p_mpt:
+        vals = sorted((float(k), _penalty_table(tab, nodes, n_s)) for k, tab in by_load.items())
+        lo, hi = vals[0][0], vals[-1][0]
+        near = 0.8 * lo <= p_mpt <= 1.25 * hi          # within 20-25 % of the measured loads
+        if p_mpt <= lo or len(vals) == 1:
+            return vals[0][1][0], vals[0][1][1] and near
+        if p_mpt >= hi:
+            return vals[-1][1][0], vals[-1][1][1] and near
+        for (l0, (f0, i0)), (l1, (f1, i1)) in zip(vals, vals[1:]):
+            if l0 <= p_mpt <= l1:
+                w = math.log(p_mpt / l0) / math.log(l1 / l0)
+                return f0 + w * (f1 - f0), i0 and i1
+    return _penalty_table(c["NODE_PENALTY"], nodes, n_s)
+
+
+def _penalty_table(table, nodes, n_s):
+    """Interpolate one table {"<nodes>": [few scalars, many scalars]} (see node_penalty)."""
+    tab = sorted((int(k), v) for k, v in table.items())
+    w_s = min(max((n_s - 2) / 7.0, 0.0), 1.0)
+    pen = [(n, v[0] + w_s * (v[1] - v[0])) for n, v in tab]
+    if nodes <= pen[0][0]:
+        return pen[0][1], True
+    for (n0, f0), (n1, f1) in zip(pen, pen[1:]):
+        if n0 <= nodes <= n1:
+            w = math.log(nodes / n0) / math.log(n1 / n0)
+            return f0 + w * (f1 - f0), True
+    (n0, f0), (n1, f1) = pen[-2], pen[-1]
+    return f1 + (f1 - f0) * math.log(nodes / n1) / math.log(n1 / n0), False
+
+
+def element_size(elements, domain):
+    """Horizontal edge of one element [m] and the vertical/horizontal ratio.
+
+    elements: (nx, ny, nz); domain: (Lx, Ly, Lz) in m. The edge is that of the
+    whole element, not the filter width."""
+    dx = min(domain[0] / elements[0], domain[1] / elements[1])
+    return dx, (domain[2] / elements[2]) / dx
+
+
+def evaluate(n_points, n_s, steps, nodes, stats, c=COEF, gpus_per_node=None, extra_s=0.0):
+    """Time and memory of one run on `nodes` nodes. Returns a dict.
+
+    extra_s: time outside the time steps, e.g. writing files [s]."""
+    gpn = gpus_per_node or c["GPUS_PER_NODE"]
+    n_gpu = gpn * nodes
+    p = n_points / n_gpu / 1e6
+    pen, inside = node_penalty(nodes, n_s, c, p)
+    t = step_time(p, n_s, c) * c["OUTPUT_FACTOR"] * (c.get("STATS_TIME_FACTOR", 1.0) if stats else 1.0) * pen
+    wall_h = (t * steps + extra_s) / 3600.0
+    return dict(nodes=nodes, p_mpt=p, step_s=t, wall_h=wall_h, gpu_h=wall_h * n_gpu,
+                gpu_gib=gpu_memory(p, n_s, stats, c),
+                host_node_gib=gpn * host_memory(p, n_s, stats, c),
+                penalty=pen, penalty_measured=inside)
