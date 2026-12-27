@@ -130,3 +130,54 @@ def evaluate(n_points, n_s, steps, nodes, stats, c=COEF, gpus_per_node=None, ext
                 gpu_gib=gpu_memory(p, n_s, stats, c),
                 host_node_gib=gpn * host_memory(p, n_s, stats, c),
                 penalty=pen, penalty_measured=inside)
+
+
+def disk_usage(n_points, n_fields, n_files, n_s, precision="single", checkpoints=1, c=COEF):
+    """Disk use of field files and checkpoints [bytes].
+
+    A field file holds n_fields values per point (u, v, w, p count as 4) in
+    single (4 B) or double (8 B) precision; the first file also holds the 3
+    coordinates. Header and per-element metadata (< 1 %) are not counted.
+    Plane-averaged statistics are small and not counted either."""
+    b_val = 4 if precision == "single" else 8
+    field_file = b_val * n_points * n_fields
+    coords = b_val * n_points * 3 if n_files > 0 else 0
+    chkp = n_points * (c["CHKP_B_PER_PT"] + c["CHKP_B_PER_PT_PER_SCALAR"] * (n_s - 2))
+    fields_all = n_files * field_file + coords
+    return dict(field_file=field_file, fields_all=fields_all, chkp=chkp,
+                chkp_all=checkpoints * chkp, total=fields_all + checkpoints * chkp)
+
+
+def write_time(d, n_files, n_chkp_writes, c=COEF):
+    """Time to write the field files and checkpoints [s], or None if no bandwidth is known.
+
+    d: result of disk_usage; n_chkp_writes: checkpoints written during the run."""
+    bw_f, bw_c = c.get("WRITE_GBPS_FIELD"), c.get("WRITE_GBPS_CHKP")
+    if not bw_f and not bw_c:
+        return None
+    t = 0.0
+    if bw_f:
+        t += n_files * d["field_file"] / 1e9 / bw_f
+    if bw_c:
+        t += n_chkp_writes * d["chkp"] / 1e9 / bw_c
+    return t
+
+
+def print_disk(d, n_fields, n_files, n_s, precision, checkpoints, c=COEF):
+    """Print the result of disk_usage in GB and GiB."""
+    def gb(b):
+        return f"{b / 1e9:9.1f} GB ({b / 2**30:8.1f} GiB)"
+    assumed = n_s != 2 and c["CHKP_B_PER_PT_PER_SCALAR"] == COEF["CHKP_B_PER_PT_PER_SCALAR"]
+    print(f"\ndisk ({precision} precision field files, {n_fields} fields each):")
+    print(f"  one field file              {gb(d['field_file'])}")
+    print(f"  {n_files:5d} field files (+coords) {gb(d['fields_all'])}")
+    print(f"  one checkpoint              {gb(d['chkp'])}" + ("   (scalar growth assumed)" if assumed else ""))
+    print(f"  {checkpoints:5d} checkpoint(s) kept    {gb(d['chkp_all'])}")
+    print(f"  total                       {gb(d['total'])}")
+
+
+def print_nodes(n_points, n_s, steps, stats, max_wall_h, max_nodes, max_p, c=COEF, extra_s=0.0):
+    """Print the table over node counts and the cheapest one that fits.
+
+    extra_s: time spent writing files [s], added to every node count."""
+    raise NotImplementedError
