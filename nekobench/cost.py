@@ -181,3 +181,49 @@ def print_nodes(n_points, n_s, steps, stats, max_wall_h, max_nodes, max_p, c=COE
 
     extra_s: time spent writing files [s], added to every node count."""
     raise NotImplementedError
+
+
+def main(args):
+    """Entry point of `nekobench cost` (arguments from cli.py)."""
+    c = dict(COEF)
+    if args.coefficients:
+        with open(args.coefficients) as f:
+            c.update({k: v for k, v in json.load(f).items() if not k.startswith("_")})
+    n_el = args.elements[0] * args.elements[1] * args.elements[2]
+    n_points = n_el * (args.order + 1) ** 3
+    delta_el = args.delta_el
+    if args.domain and not delta_el:
+        delta_el, ratio = element_size(args.elements, args.domain)
+        print(f"element size: {args.domain[0] / args.elements[0]:.1f} x {args.domain[1] / args.elements[1]:.1f}"
+              f" x {args.domain[2] / args.elements[2]:.1f} m (delta_el = {delta_el:.1f} m)")
+        if ratio < 0.25:                 # fitted runs had dz/dx = 0.4
+            print("WARNING: dz/dx of the elements < 0.25; dt was fitted at dz/dx = 0.4 and "
+                  "may here be limited by the vertical spacing")
+    n_fields = args.field_fields or 4 + args.scalars
+    n_files = args.field_files
+    if n_files is None and args.field_every and args.end_time:
+        n_files = int(args.end_time / args.field_every)
+
+    d = disk_usage(n_points, n_fields, n_files or 0, args.scalars, args.precision, args.checkpoints, c)
+    n_chkp_writes = args.checkpoint_writes if args.checkpoint_writes is not None else args.checkpoints
+    t_write = write_time(d, n_files or 0, n_chkp_writes, c) if n_files is not None else None
+    if args.end_time and (args.dt or (delta_el and args.u_ref)):
+        dt = args.dt or c["C_DT"] * delta_el / args.u_ref
+        steps = args.end_time / dt
+        print(f"{n_el} elements, {n_points / 1e6:.1f} M points, {args.scalars} scalars, "
+              f"{steps:,.0f} steps (dt = {dt:.4g} s)\n")
+        stats = not args.no_stats
+        max_p = min(c["MAX_P_STATS"] if (stats and args.scalars > 2) else c["MAX_P"], args.max_p or 1e9)
+        print_nodes(n_points, args.scalars, steps, stats, args.max_wall_h, args.max_nodes, max_p, c,
+                    extra_s=t_write or 0.0)
+        if n_files is not None and t_write is None:
+            print("Writing files not included: no write bandwidth known (WRITE_GBPS_*, from nekobench fit).")
+    elif n_files is None:
+        raise ValueError("need --end-time and --dt (or --domain/--delta-el and --u-ref), "
+                         "or --field-files for disk only")
+    else:
+        print(f"{n_el} elements, {n_points / 1e6:.1f} M points, {args.scalars} scalars")
+    if n_files is not None:
+        print_disk(d, n_fields, n_files, args.scalars, args.precision, args.checkpoints, c)
+        if t_write is not None:
+            print(f"  time writing {n_files} field files and {n_chkp_writes} checkpoint(s): {t_write / 3600:.2f} h")
